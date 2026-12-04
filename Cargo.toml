@@ -13,6 +13,7 @@ default = ["json", "messagepack"]
 json = []
 messagepack = ["dep:rmp", "dep:rmpv", "dep:rmp-serde"]
 messagepack-brotli = ["messagepack", "dep:brotli"]
+messagepack-zstd = ["messagepack", "dep:ruzstd"]
 # In-process fake hub for tests of code built on this client (`signalrr::test_support`).
 test-support = ["tokio/io-util"]
 
@@ -36,6 +37,7 @@ futures-util = "0.3"
 futures-channel = "0.3"
 tracing = "0.1"
 brotli = { version = "9.1", optional = true }
+ruzstd = { version = "0.9", optional = true }
 
 [lints.clippy]
 unwrap_used = "deny"
@@ -53,7 +55,7 @@ required-features = []
 
 [[example]]
 name = "record"
-required-features = ["messagepack-brotli"]
+required-features = ["messagepack-brotli", "messagepack-zstd"]
 
 [[bench]]
 name = "typed_receive"
@@ -62,7 +64,7 @@ required-features = ["messagepack-brotli"]
 
 [[test]]
 name = "connect"
-required-features = ["messagepack-brotli", "test-support"]
+required-features = ["messagepack-brotli", "messagepack-zstd", "test-support"]
 
 [[test]]
 name = "reconnect"

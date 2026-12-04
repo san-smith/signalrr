@@ -1,18 +1,13 @@
 //! MessagePack+Brotli hub protocol (`messagepack+brotli`, version 2).
 
 mod decoder;
-mod parse;
-mod write;
 
 use std::sync::Arc;
 
 pub use decoder::{BrotliDecoder, DefaultBrotliDecoder};
 
-use crate::framing::BinaryMessageFormat;
 use crate::hub::message::HubMessage;
-use crate::hub::messagepack::brotli::parse::parse_message;
-use crate::hub::messagepack::brotli::write::write_message as write_brotli_message;
-use crate::hub::messagepack::parse::decode_message;
+use crate::hub::messagepack::compressed;
 use crate::hub::protocol::{HubProtocol, HubProtocolInput, ProtocolError};
 use crate::transport::TransferFormat;
 
@@ -53,44 +48,11 @@ impl HubProtocol for MessagePackBrotliProtocol {
         &self,
         input: HubProtocolInput<'_>,
     ) -> Result<Vec<HubMessage>, ProtocolError> {
-        let HubProtocolInput::Binary(bytes) = input else {
-            return Err(ProtocolError::InvalidInput(
-                "invalid input for MessagePack+Brotli hub protocol; expected binary".into(),
-            ));
-        };
-
-        let frames = BinaryMessageFormat::parse(bytes)?;
-        if frames.is_empty() {
-            return Err(ProtocolError::InvalidPayload(
-                "cannot encode message which is null".into(),
-            ));
-        }
-
-        let mut messages = Vec::new();
-        for frame in frames {
-            if frame.is_empty() {
-                return Err(ProtocolError::InvalidPayload(
-                    "cannot encode message which is null".into(),
-                ));
-            }
-
-            let (items, raw_arguments) = decode_message(&frame, 5)?;
-            if items.is_empty() {
-                return Err(ProtocolError::InvalidPayload(
-                    "cannot encode message which is null".into(),
-                ));
-            }
-
-            if let Some(message) = parse_message(&items, raw_arguments, &self.decoder)? {
-                messages.push(message);
-            }
-        }
-
-        Ok(messages)
+        compressed::parse_messages(self.name(), input, &|data| self.decoder.decode(data))
     }
 
     fn write_message(&self, message: &HubMessage) -> Result<Vec<u8>, ProtocolError> {
-        write_brotli_message(message)
+        compressed::write_message(message)
     }
 }
 

@@ -31,7 +31,8 @@ Implemented:
 - builder helpers: `with_json_protocol()`, `with_messagepack_protocol()`
 - `invoke` / `send` / `on` hub methods
 - server timeout (30s) and keepalive ping (15s)
-- custom `messagepack+brotli` hub protocol (feature `messagepack-brotli`)
+- custom `messagepack+brotli` and `messagepack+zstd` hub protocols (features
+  `messagepack-brotli`, `messagepack-zstd`)
 - automatic reconnect with configurable [`RetryPolicy`](https://docs.rs/signalrr/latest/signalrr/trait.RetryPolicy.html)
 - stateful reconnect (`with_stateful_reconnect()`): after a transport drop the same
   connection resumes over a new WebSocket and unacknowledged messages are resent, without
@@ -117,14 +118,14 @@ async fn main() -> Result<(), signalrr::Error> {
 
 `examples/record.rs` connects to any hub, sends the invocations listed in a JSON file and
 writes every incoming frame to disk: the raw frame, the parsed messages as JSON and, for
-`messagepack+brotli`, the decompressed payloads. Use it to inspect a server or to collect
-test fixtures.
+`messagepack+brotli` and `messagepack+zstd`, the decompressed payloads. Use it to inspect a
+server or to collect test fixtures.
 
 ```bash
 echo '[{"method": "Subscribe", "args": ["prices"]}]' > calls.json
 SIGNALR_URL=https://example.com/hub SIGNALR_PROTOCOL=messagepack ACCESS_TOKEN=... \
 SIGNALR_CALLS=calls.json SIGNALR_OUT=frames SIGNALR_DURATION_SECS=30 \
-    cargo run --example record --features messagepack-brotli
+    cargo run --example record --features messagepack-brotli,messagepack-zstd
 ```
 
 The doc comment at the top of the example lists all settings and output files.

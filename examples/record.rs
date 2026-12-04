@@ -1,11 +1,12 @@
 //! Records every frame a SignalR hub sends: the raw frame, decompressed `messagepack+brotli`
-//! payloads, and the parsed messages as JSON.
+//! and `messagepack+zstd` payloads, and the parsed messages as JSON.
 //!
 //! The example drives the transport directly instead of `HubConnection`, so it sees each frame
 //! before parsing. Configuration comes from the environment:
 //!
 //! - `SIGNALR_URL` (required): hub URL, e.g. `https://host/hub`.
-//! - `SIGNALR_PROTOCOL`: `json` (default), `messagepack` or `messagepack+brotli`.
+//! - `SIGNALR_PROTOCOL`: `json` (default), `messagepack`, `messagepack+brotli` or
+//!   `messagepack+zstd`.
 //! - `SIGNALR_STATEFUL_RECONNECT=1`: request stateful reconnect and acknowledge messages.
 //! - `ACCESS_TOKEN`: bearer token for negotiate and the WebSocket.
 //! - `SIGNALR_HEADERS`: extra negotiate headers, one `Name: value` per line.
@@ -23,12 +24,13 @@
 //! - `N.handshake.json`: the handshake response, for the first frame;
 //! - `N.messages.json`: parsed messages, or `N.error.txt` when parsing fails;
 //! - `N.M.payload.msgpack`: decompressed payload of message `M` (from 0) in the frame, for
-//!   `messagepack+brotli` messages with a compressed payload.
+//!   `messagepack+brotli` and `messagepack+zstd` messages with a compressed payload.
 //!
 //! Negotiate results, the handshake version and sent calls go to stderr.
 //!
 //! Run with:
-//! `SIGNALR_URL=https://host/hub cargo run --example record --features messagepack-brotli`
+//! `SIGNALR_URL=https://host/hub cargo run --example record --features
+//! messagepack-brotli,messagepack-zstd`
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -38,15 +40,18 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use signalrr::{
-    AckMessage, BinaryMessageFormat, BrotliDecoder, DefaultBrotliDecoder, HandshakeInput,
-    HandshakeProtocol, HandshakeRequest, HubMessage, HubProtocol, HubProtocolInput,
+    AckMessage, BinaryMessageFormat, BrotliDecoder, DefaultBrotliDecoder, DefaultZstdDecoder,
+    HandshakeInput, HandshakeProtocol, HandshakeRequest, HubMessage, HubProtocol, HubProtocolInput,
     InvocationMessage, JsonProtocol, MessagePackBrotliProtocol, MessagePackProtocol,
-    NegotiateOptions, PingMessage, RemainingData, TransferFormat, TransportMessage,
-    WebSocketConnectOptions, WebSocketTransport, build_websocket_url, negotiate_with_client,
-    resolve_handshake_version,
+    MessagePackZstdProtocol, NegotiateOptions, PingMessage, ProtocolError, RemainingData,
+    TransferFormat, TransportMessage, WebSocketConnectOptions, WebSocketTransport, ZstdDecoder,
+    build_websocket_url, negotiate_with_client, resolve_handshake_version,
 };
 
 type BoxError = Box<dyn Error>;
+
+/// Decompresses one payload of a compressed protocol.
+type Decode = fn(&[u8]) -> Result<Vec<u8>, ProtocolError>;
 
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -64,7 +69,8 @@ struct Call {
 struct Recorder {
     out: PathBuf,
     protocol: Arc<dyn HubProtocol>,
-    brotli: bool,
+    /// The codec of a compressed protocol, `None` for the others.
+    decode: Option<Decode>,
     frames: usize,
 }
 
@@ -76,6 +82,7 @@ async fn main() -> Result<(), BoxError> {
         "json" => Arc::new(JsonProtocol),
         "messagepack" => Arc::new(MessagePackProtocol),
         "messagepack+brotli" => Arc::new(MessagePackBrotliProtocol::default()),
+        "messagepack+zstd" => Arc::new(MessagePackZstdProtocol::default()),
         other => return Err(format!("unsupported SIGNALR_PROTOCOL `{other}`").into()),
     };
     let stateful = std::env::var("SIGNALR_STATEFUL_RECONNECT").is_ok_and(|value| value == "1");
@@ -140,7 +147,11 @@ async fn main() -> Result<(), BoxError> {
     std::fs::create_dir_all(&out)?;
     let mut recorder = Recorder {
         out,
-        brotli: protocol_name == "messagepack+brotli",
+        decode: match protocol_name.as_str() {
+            "messagepack+brotli" => Some(|data| DefaultBrotliDecoder.decode(data)),
+            "messagepack+zstd" => Some(|data| DefaultZstdDecoder.decode(data)),
+            _ => None,
+        },
         protocol: protocol.clone(),
         frames: 0,
     };
@@ -281,8 +292,8 @@ impl Recorder {
     /// Writes the parsed messages and decompressed payloads; a parse error is recorded, not
     /// returned, so one odd frame does not stop the recording.
     fn parse(&self, base: &Path, input: HubProtocolInput<'_>) -> Result<Vec<HubMessage>, BoxError> {
-        if let (true, HubProtocolInput::Binary(bytes)) = (self.brotli, input) {
-            for (index, payload) in compressed_payloads(bytes)? {
+        if let (Some(decode), HubProtocolInput::Binary(bytes)) = (self.decode, input) {
+            for (index, payload) in compressed_payloads(bytes, decode)? {
                 std::fs::write(
                     with_suffix(base, &format!("{index}.payload.msgpack")),
                     payload,
@@ -310,14 +321,14 @@ impl Recorder {
     }
 }
 
-/// Decompresses the payloads of `messagepack+brotli` messages in a frame, keyed by the index of
-/// the message in the frame.
+/// Decompresses the payloads of `messagepack+brotli` or `messagepack+zstd` messages in a frame,
+/// keyed by the index of the message in the frame.
 ///
 /// Layouts (compression flag, then payload): Invocation and StreamInvocation
 /// `[type, headers, invocationId, target, isCompressed, arguments, ...]`, StreamItem
 /// `[2, headers, invocationId, isCompressed, item]`, Completion
 /// `[3, headers, invocationId, resultKind, isCompressed, result]`.
-fn compressed_payloads(frame: &[u8]) -> Result<Vec<(usize, Vec<u8>)>, BoxError> {
+fn compressed_payloads(frame: &[u8], decode: Decode) -> Result<Vec<(usize, Vec<u8>)>, BoxError> {
     let mut payloads = Vec::new();
     for (index, message) in BinaryMessageFormat::parse(frame)?.into_iter().enumerate() {
         let rmpv::Value::Array(items) = rmpv::decode::read_value(&mut message.as_slice())? else {
@@ -332,7 +343,7 @@ fn compressed_payloads(frame: &[u8]) -> Result<Vec<(usize, Vec<u8>)>, BoxError> 
             continue;
         }
         if let Some(rmpv::Value::Binary(data)) = items.get(payload) {
-            payloads.push((index, DefaultBrotliDecoder.decode(data)?));
+            payloads.push((index, decode(data)?));
         }
     }
     Ok(payloads)

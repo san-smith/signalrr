@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 type Builder = fn(&str) -> HubConnectionBuilder;
 
-const PROTOCOLS: [(&str, Builder); 3] = [
+const PROTOCOLS: [(&str, Builder); 4] = [
     ("json", |url| {
         HubConnection::builder(url).with_json_protocol()
     }),
@@ -27,6 +27,9 @@ const PROTOCOLS: [(&str, Builder); 3] = [
     }),
     ("messagepack+brotli", |url| {
         HubConnection::builder(url).with_messagepack_brotli_protocol()
+    }),
+    ("messagepack+zstd", |url| {
+        HubConnection::builder(url).with_messagepack_zstd_protocol()
     }),
 ];
 

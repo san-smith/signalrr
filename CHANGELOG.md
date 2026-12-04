@@ -4,6 +4,24 @@ All notable changes to this crate. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The custom `messagepack+zstd` hub protocol (feature `messagepack-zstd`):
+  `MessagePackZstdProtocol`, `ZstdDecoder`, `DefaultZstdDecoder` and
+  `HubConnectionBuilder::with_messagepack_zstd_protocol`. Same frames as
+  `messagepack+brotli`, payloads compressed with Zstandard; decoded by the pure Rust `ruzstd`,
+  so the Windows target still checks without a C toolchain.
+- The fake hub of `test-support` speaks `messagepack+zstd`.
+- The `record` example takes `SIGNALR_PROTOCOL=messagepack+zstd` and writes its decompressed
+  payloads.
+
+### Changed
+
+- The error for text input to `messagepack+brotli` names the protocol as negotiated
+  (`messagepack+brotli`).
+
 ## [0.1.0-alpha.2] - 2026-10-31
 
 ### Changed

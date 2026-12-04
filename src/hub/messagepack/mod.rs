@@ -8,6 +8,10 @@ pub(crate) use write::json_array_value;
 
 #[cfg(feature = "messagepack-brotli")]
 pub mod brotli;
+#[cfg(any(feature = "messagepack-brotli", feature = "messagepack-zstd"))]
+mod compressed;
+#[cfg(feature = "messagepack-zstd")]
+pub mod zstd;
 
 use crate::framing::BinaryMessageFormat;
 use crate::hub::message::HubMessage;

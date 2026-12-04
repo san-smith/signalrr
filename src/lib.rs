@@ -54,6 +54,8 @@ pub use hub::{
 };
 #[cfg(feature = "messagepack-brotli")]
 pub use hub::{BrotliDecoder, DefaultBrotliDecoder, MessagePackBrotliProtocol};
+#[cfg(feature = "messagepack-zstd")]
+pub use hub::{DefaultZstdDecoder, MessagePackZstdProtocol, ZstdDecoder};
 pub use hub_connection::{
     ClientUploadStream, CloseCallback, DEFAULT_KEEP_ALIVE_INTERVAL, DEFAULT_SERVER_TIMEOUT,
     DEFAULT_STATEFUL_RECONNECT_BUFFER_SIZE, DefaultReconnectPolicy, HubArgument, HubConnection,

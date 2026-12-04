@@ -1,6 +1,4 @@
-//! MessagePack+Brotli hub protocol parse helpers.
-
-use std::sync::Arc;
+//! Parse helpers shared by the compressed MessagePack hub protocols.
 
 use rmpv::Value;
 
@@ -9,7 +7,7 @@ use crate::hub::message::{
     CompletionMessage, HubMessage, InvocationMessage, MessageType, StreamInvocationMessage,
     StreamItemMessage,
 };
-use crate::hub::messagepack::brotli::decoder::BrotliDecoder;
+use crate::hub::messagepack::compressed::Decode;
 use crate::hub::messagepack::parse::{
     create_ack_message, create_close_message, create_message_headers, create_ping_message,
     create_sequence_message, optional_string, value_to_i64, value_to_json, value_to_json_array,
@@ -26,7 +24,7 @@ const NON_VOID_RESULT: i64 = 3;
 pub fn parse_message(
     data: &[Value],
     raw_arguments: Option<&[u8]>,
-    decoder: &Arc<dyn BrotliDecoder>,
+    decode: Decode<'_>,
 ) -> Result<Option<HubMessage>, ProtocolError> {
     if data.is_empty() {
         return Err(ProtocolError::InvalidPayload("invalid payload".into()));
@@ -39,17 +37,15 @@ pub fn parse_message(
 
     let message = match message_type {
         MessageType::Invocation => {
-            HubMessage::Invocation(create_invocation_message(data, raw_arguments, decoder)?)
+            HubMessage::Invocation(create_invocation_message(data, raw_arguments, decode)?)
         }
         MessageType::StreamInvocation => {
-            HubMessage::StreamInvocation(create_stream_invocation_message(data, decoder)?)
+            HubMessage::StreamInvocation(create_stream_invocation_message(data, decode)?)
         }
         MessageType::StreamItem => {
-            HubMessage::StreamItem(create_stream_item_message(data, decoder)?)
+            HubMessage::StreamItem(create_stream_item_message(data, decode)?)
         }
-        MessageType::Completion => {
-            HubMessage::Completion(create_completion_message(data, decoder)?)
-        }
+        MessageType::Completion => HubMessage::Completion(create_completion_message(data, decode)?),
         MessageType::Ping => HubMessage::Ping(create_ping_message(data)?),
         MessageType::Close => HubMessage::Close(create_close_message(data)?),
         MessageType::Ack => HubMessage::Ack(create_ack_message(data)?),
@@ -62,7 +58,7 @@ pub fn parse_message(
 
 fn create_completion_message(
     data: &[Value],
-    decoder: &Arc<dyn BrotliDecoder>,
+    decode: Decode<'_>,
 ) -> Result<CompletionMessage, ProtocolError> {
     if data.len() < 4 {
         return Err(ProtocolError::InvalidPayload(
@@ -81,7 +77,7 @@ fn create_completion_message(
     let invocation_id = value_to_string(&data[2])?;
     if result_kind == ERROR_RESULT || result_kind == NON_VOID_RESULT {
         let is_compressed = data.get(4).and_then(|value| value.as_i64()) == Some(1);
-        let unpacked = unpack_data(data.get(5), is_compressed, decoder)?;
+        let unpacked = unpack_data(data.get(5), is_compressed, decode)?;
         if result_kind == ERROR_RESULT {
             return Ok(CompletionMessage {
                 headers,
@@ -111,7 +107,7 @@ fn create_completion_message(
 
 fn create_stream_item_message(
     data: &[Value],
-    decoder: &Arc<dyn BrotliDecoder>,
+    decode: Decode<'_>,
 ) -> Result<StreamItemMessage, ProtocolError> {
     if data.len() < 5 {
         return Err(ProtocolError::InvalidPayload(
@@ -120,7 +116,7 @@ fn create_stream_item_message(
     }
 
     let is_compressed = data.get(3).and_then(|value| value.as_i64()) == Some(1);
-    let item = unpack_data(data.get(4), is_compressed, decoder)?
+    let item = unpack_data(data.get(4), is_compressed, decode)?
         .map(|value| value_to_json(&value))
         .unwrap_or(serde_json::Value::Null);
 
@@ -134,7 +130,7 @@ fn create_stream_item_message(
 fn create_invocation_message(
     data: &[Value],
     raw_arguments: Option<&[u8]>,
-    decoder: &Arc<dyn BrotliDecoder>,
+    decode: Decode<'_>,
 ) -> Result<InvocationMessage, ProtocolError> {
     if data.len() < 5 {
         return Err(ProtocolError::InvalidPayload(
@@ -152,7 +148,7 @@ fn create_invocation_message(
             let bytes = value_to_bytes(&packed).ok_or_else(|| {
                 ProtocolError::InvalidPayload("compressed arguments are not binary".into())
             })?;
-            Arguments::from_messagepack(decoder.decode(&bytes)?)?
+            Arguments::from_messagepack(decode(&bytes)?)?
         }
         Some(raw) => Arguments::from_messagepack(raw.to_vec())?,
     };
@@ -168,7 +164,7 @@ fn create_invocation_message(
 
 fn create_stream_invocation_message(
     data: &[Value],
-    decoder: &Arc<dyn BrotliDecoder>,
+    decode: Decode<'_>,
 ) -> Result<StreamInvocationMessage, ProtocolError> {
     if data.len() < 6 {
         return Err(ProtocolError::InvalidPayload(
@@ -177,7 +173,7 @@ fn create_stream_invocation_message(
     }
 
     let is_compressed = data.get(4).and_then(|value| value.as_i64()) == Some(1);
-    let arguments = match unpack_data(data.get(5), is_compressed, decoder)? {
+    let arguments = match unpack_data(data.get(5), is_compressed, decode)? {
         Some(value) => value_to_json_array(&value)?,
         None => Vec::new(),
     };
@@ -191,10 +187,10 @@ fn create_stream_invocation_message(
     })
 }
 
-pub fn unpack_data(
+fn unpack_data(
     data: Option<&Value>,
     is_compressed: bool,
-    decoder: &Arc<dyn BrotliDecoder>,
+    decode: Decode<'_>,
 ) -> Result<Option<Value>, ProtocolError> {
     let Some(data) = data else {
         return Ok(None);
@@ -208,9 +204,9 @@ pub fn unpack_data(
         return Ok(None);
     };
 
-    let decoded = decoder.decode(&bytes)?;
+    let decoded = decode(&bytes)?;
     let value = rmpv::decode::read_value(&mut decoded.as_slice()).map_err(|error| {
-        ProtocolError::MessagePack(format!("failed to decode brotli payload: {error}"))
+        ProtocolError::MessagePack(format!("failed to decode compressed payload: {error}"))
     })?;
 
     Ok(Some(value))
@@ -235,7 +231,6 @@ fn value_to_bytes(value: &Value) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::hub::message::{AckMessage, PingMessage};
-    use crate::hub::messagepack::brotli::decoder::DefaultBrotliDecoder;
 
     fn encode_value(value: &Value) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -243,20 +238,9 @@ mod tests {
         bytes
     }
 
-    fn decoder() -> Arc<dyn BrotliDecoder> {
-        Arc::new(DefaultBrotliDecoder)
-    }
-
-    fn identity_decoder() -> Arc<dyn BrotliDecoder> {
-        Arc::new(IdentityDecoder)
-    }
-
-    struct IdentityDecoder;
-
-    impl BrotliDecoder for IdentityDecoder {
-        fn decode(&self, data: &[u8]) -> Result<Vec<u8>, ProtocolError> {
-            Ok(data.to_vec())
-        }
+    /// The compressed payload is the msgpack itself: the codec is tested with each protocol.
+    fn identity(data: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+        Ok(data.to_vec())
     }
 
     #[test]
@@ -270,7 +254,7 @@ mod tests {
                 Value::from(0),
                 Value::String("error".into()),
             ],
-            &identity_decoder(),
+            &identity,
         )
         .unwrap();
         assert_eq!(error.invocation_id, "invocationId");
@@ -285,7 +269,7 @@ mod tests {
                 Value::from(0),
                 Value::String("result".into()),
             ],
-            &identity_decoder(),
+            &identity,
         )
         .unwrap();
         assert_eq!(
@@ -300,7 +284,7 @@ mod tests {
                 Value::String("invocationId".into()),
                 Value::from(VOID_RESULT),
             ],
-            &identity_decoder(),
+            &identity,
         )
         .unwrap();
         assert!(void.error.is_none());
@@ -317,7 +301,7 @@ mod tests {
                 Value::from(0),
                 Value::String("item".into()),
             ],
-            &identity_decoder(),
+            &identity,
         )
         .unwrap();
         assert_eq!(item.item, serde_json::Value::String("item".into()));
@@ -335,7 +319,7 @@ mod tests {
                 Value::String("arg1".into()),
                 Value::String("arg2".into()),
             ]))),
-            &identity_decoder(),
+            &identity,
         )
         .unwrap();
         assert_eq!(invocation.target, "target");
@@ -343,28 +327,16 @@ mod tests {
     }
 
     #[test]
-    fn unpack_data_decompresses_msgpack_payload() {
-        let payload = {
-            let mut buffer = Vec::new();
-            rmpv::encode::write_value(&mut buffer, &Value::String("hello world".into())).unwrap();
-            buffer
-        };
-        let compressed = {
-            let mut output = Vec::new();
-            {
-                let mut writer = brotli::CompressorWriter::new(&mut output, 4096, 11, 22);
-                std::io::Write::write_all(&mut writer, &payload).unwrap();
-            }
-            output
-        };
+    fn unpack_data_decodes_compressed_msgpack_payload() {
+        let payload = encode_value(&Value::String("hello world".into()));
 
-        let result = unpack_data(Some(&Value::Binary(compressed)), true, &decoder()).unwrap();
+        let result = unpack_data(Some(&Value::Binary(payload)), true, &identity).unwrap();
         assert_eq!(result, Some(Value::String("hello world".into())));
     }
 
     #[test]
     fn parse_message_handles_common_message_types() {
-        let decoder = identity_decoder();
+        let decoder = &identity;
         assert!(matches!(
             parse_message(
                 &[
@@ -376,20 +348,20 @@ mod tests {
                     Value::Nil,
                 ],
                 Some(&encode_value(&Value::Array(vec![]))),
-                &decoder,
+                decoder,
             )
             .unwrap(),
             Some(HubMessage::Invocation(_))
         ));
         assert!(matches!(
-            parse_message(&[Value::from(MessageType::Ping as i32)], None, &decoder).unwrap(),
+            parse_message(&[Value::from(MessageType::Ping as i32)], None, decoder).unwrap(),
             Some(HubMessage::Ping(PingMessage))
         ));
         assert!(matches!(
             parse_message(
                 &[Value::from(MessageType::Close as i32), Value::Nil],
                 None,
-                &decoder,
+                decoder,
             )
             .unwrap(),
             Some(HubMessage::Close(_))
@@ -398,13 +370,13 @@ mod tests {
             parse_message(
                 &[Value::from(MessageType::Ack as i32), Value::from(1)],
                 None,
-                &decoder,
+                decoder,
             )
             .unwrap(),
             Some(HubMessage::Ack(AckMessage { sequence_id: 1 }))
         ));
         assert!(
-            parse_message(&[Value::from(99)], None, &decoder)
+            parse_message(&[Value::from(99)], None, decoder)
                 .unwrap()
                 .is_none()
         );

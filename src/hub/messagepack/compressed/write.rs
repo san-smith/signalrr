@@ -1,4 +1,5 @@
-//! MessagePack+Brotli hub protocol write helpers.
+//! Write helpers shared by the compressed MessagePack hub protocols. The client never
+//! compresses: the compression flag is always `0`.
 
 use rmpv::Value;
 
@@ -18,10 +19,10 @@ const NON_VOID_RESULT: i64 = 3;
 
 pub fn write_message(message: &HubMessage) -> Result<Vec<u8>, ProtocolError> {
     match message {
-        HubMessage::Invocation(message) => write_invocation_brotli(message),
-        HubMessage::StreamInvocation(message) => write_stream_invocation_brotli(message),
-        HubMessage::StreamItem(message) => write_stream_item_brotli(message),
-        HubMessage::Completion(message) => write_completion_brotli(message),
+        HubMessage::Invocation(message) => write_invocation(message),
+        HubMessage::StreamInvocation(message) => write_stream_invocation(message),
+        HubMessage::StreamItem(message) => write_stream_item(message),
+        HubMessage::Completion(message) => write_completion(message),
         HubMessage::Ping(_) => write_ping(),
         HubMessage::CancelInvocation(message) => write_cancel_invocation(message),
         HubMessage::Close(_) => write_close(),
@@ -30,7 +31,7 @@ pub fn write_message(message: &HubMessage) -> Result<Vec<u8>, ProtocolError> {
     }
 }
 
-pub fn write_invocation_brotli(message: &InvocationMessage) -> Result<Vec<u8>, ProtocolError> {
+pub fn write_invocation(message: &InvocationMessage) -> Result<Vec<u8>, ProtocolError> {
     let mut payload = vec![
         Value::from(MessageType::Invocation as i32),
         headers_value(&message.headers),
@@ -54,7 +55,7 @@ pub fn write_invocation_brotli(message: &InvocationMessage) -> Result<Vec<u8>, P
     pack_payload(&payload)
 }
 
-pub fn write_stream_invocation_brotli(
+pub fn write_stream_invocation(
     message: &StreamInvocationMessage,
 ) -> Result<Vec<u8>, ProtocolError> {
     let mut payload = vec![
@@ -80,7 +81,7 @@ pub fn write_stream_invocation_brotli(
     pack_payload(&payload)
 }
 
-pub fn write_stream_item_brotli(message: &StreamItemMessage) -> Result<Vec<u8>, ProtocolError> {
+pub fn write_stream_item(message: &StreamItemMessage) -> Result<Vec<u8>, ProtocolError> {
     pack_payload(&[
         Value::from(MessageType::StreamItem as i32),
         headers_value(&message.headers),
@@ -90,7 +91,7 @@ pub fn write_stream_item_brotli(message: &StreamItemMessage) -> Result<Vec<u8>, 
     ])
 }
 
-pub fn write_completion_brotli(message: &CompletionMessage) -> Result<Vec<u8>, ProtocolError> {
+pub fn write_completion(message: &CompletionMessage) -> Result<Vec<u8>, ProtocolError> {
     let result_kind = if message.error.is_some() {
         ERROR_RESULT
     } else if message.result.is_some() {
@@ -136,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn write_invocation_brotli_matches_dart_fixture() {
+    fn write_invocation_matches_dart_fixture() {
         let message = InvocationMessage {
             headers: headers(),
             invocation_id: Some("invocationId".into()),
@@ -150,7 +151,7 @@ mod tests {
         };
 
         assert_eq!(
-            write_invocation_brotli(&message).unwrap(),
+            write_invocation(&message).unwrap(),
             vec![
                 48, 150, 1, 129, 166, 104, 101, 97, 100, 101, 114, 165, 118, 97, 108, 117, 101,
                 172, 105, 110, 118, 111, 99, 97, 116, 105, 111, 110, 73, 100, 166, 116, 97, 114,
@@ -160,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn write_stream_invocation_brotli_matches_dart_fixture() {
+    fn write_stream_invocation_matches_dart_fixture() {
         let message = StreamInvocationMessage {
             headers: headers(),
             invocation_id: "invocationId".into(),
@@ -173,7 +174,7 @@ mod tests {
         };
 
         assert_eq!(
-            write_stream_invocation_brotli(&message).unwrap(),
+            write_stream_invocation(&message).unwrap(),
             vec![
                 48, 150, 4, 129, 166, 104, 101, 97, 100, 101, 114, 165, 118, 97, 108, 117, 101,
                 172, 105, 110, 118, 111, 99, 97, 116, 105, 111, 110, 73, 100, 166, 116, 97, 114,
@@ -183,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn write_stream_item_brotli_matches_dart_fixture() {
+    fn write_stream_item_matches_dart_fixture() {
         let message = StreamItemMessage {
             headers: headers(),
             invocation_id: Some("invocationId".into()),
@@ -191,7 +192,7 @@ mod tests {
         };
 
         assert_eq!(
-            write_stream_item_brotli(&message).unwrap(),
+            write_stream_item(&message).unwrap(),
             vec![
                 35, 149, 2, 129, 166, 104, 101, 97, 100, 101, 114, 165, 118, 97, 108, 117, 101,
                 172, 105, 110, 118, 111, 99, 97, 116, 105, 111, 110, 73, 100, 0, 164, 105, 116,
@@ -201,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn write_completion_brotli_encodes_error_void_and_non_void_results() {
+    fn write_completion_encodes_error_void_and_non_void_results() {
         let error = CompletionMessage {
             headers: headers(),
             invocation_id: "invocationId".into(),
@@ -209,7 +210,7 @@ mod tests {
             result: None,
         };
         assert_eq!(
-            write_completion_brotli(&error).unwrap(),
+            write_completion(&error).unwrap(),
             vec![
                 37, 150, 3, 129, 166, 104, 101, 97, 100, 101, 114, 165, 118, 97, 108, 117, 101,
                 172, 105, 110, 118, 111, 99, 97, 116, 105, 111, 110, 73, 100, 1, 0, 165, 101, 114,
@@ -223,7 +224,7 @@ mod tests {
             error: None,
             result: Some(serde_json::Value::String("result".into())),
         };
-        let encoded = write_completion_brotli(&result).unwrap();
+        let encoded = write_completion(&result).unwrap();
         assert_eq!(encoded[30], 3, "non-void completion must use resultKind 3");
         assert_eq!(encoded[31], 0, "uncompressed payload flag must be 0");
         assert!(
@@ -238,7 +239,7 @@ mod tests {
             result: None,
         };
         assert_eq!(
-            write_completion_brotli(&void).unwrap(),
+            write_completion(&void).unwrap(),
             vec![
                 30, 148, 3, 129, 166, 104, 101, 97, 100, 101, 114, 165, 118, 97, 108, 117, 101,
                 172, 105, 110, 118, 111, 99, 97, 116, 105, 111, 110, 73, 100, 2
@@ -247,10 +248,8 @@ mod tests {
     }
 
     #[test]
-    fn write_completion_brotli_round_trips_non_void_result() {
-        use crate::hub::messagepack::brotli::decoder::DefaultBrotliDecoder;
-        use crate::hub::messagepack::brotli::parse::parse_message;
-        use std::sync::Arc;
+    fn write_completion_round_trips_non_void_result() {
+        use crate::hub::messagepack::compressed::parse::parse_message;
 
         let message = CompletionMessage {
             headers: headers(),
@@ -260,7 +259,7 @@ mod tests {
         };
 
         let payload = {
-            let frame = write_completion_brotli(&message).unwrap();
+            let frame = write_completion(&message).unwrap();
             let frames = crate::framing::BinaryMessageFormat::parse(&frame).unwrap();
             rmpv::decode::read_value(&mut frames[0].as_slice()).unwrap()
         };
@@ -269,9 +268,7 @@ mod tests {
             panic!("expected array payload");
         };
 
-        let decoder: Arc<dyn crate::hub::messagepack::brotli::BrotliDecoder> =
-            Arc::new(DefaultBrotliDecoder);
-        let decoded = parse_message(&items, None, &decoder)
+        let decoded = parse_message(&items, None, &|data| Ok(data.to_vec()))
             .unwrap()
             .expect("completion message");
 

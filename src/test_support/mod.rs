@@ -317,6 +317,8 @@ impl ServerConnection {
             "messagepack" => Arc::new(crate::MessagePackProtocol),
             #[cfg(feature = "messagepack-brotli")]
             "messagepack+brotli" => Arc::new(crate::MessagePackBrotliProtocol::default()),
+            #[cfg(feature = "messagepack-zstd")]
+            "messagepack+zstd" => Arc::new(crate::MessagePackZstdProtocol::default()),
             other => panic!("unknown protocol {other}"),
         });
     }

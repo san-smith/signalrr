@@ -9,6 +9,8 @@ use crate::handshake::HandshakeRequest;
 use crate::hub::MessagePackBrotliProtocol;
 #[cfg(feature = "messagepack")]
 use crate::hub::MessagePackProtocol;
+#[cfg(feature = "messagepack-zstd")]
+use crate::hub::MessagePackZstdProtocol;
 use crate::hub::protocol::HubProtocol;
 use crate::hub::{JsonProtocol, default_hub_protocol};
 use crate::hub_connection::runtime::{DEFAULT_KEEP_ALIVE_INTERVAL, DEFAULT_SERVER_TIMEOUT};
@@ -107,6 +109,11 @@ impl HubConnectionBuilder {
     #[cfg(feature = "messagepack-brotli")]
     pub fn with_messagepack_brotli_protocol(self) -> Self {
         self.with_hub_protocol(Arc::new(MessagePackBrotliProtocol::default()))
+    }
+
+    #[cfg(feature = "messagepack-zstd")]
+    pub fn with_messagepack_zstd_protocol(self) -> Self {
+        self.with_hub_protocol(Arc::new(MessagePackZstdProtocol::default()))
     }
 
     pub fn with_transfer_format(mut self, transfer_format: TransferFormat) -> Self {

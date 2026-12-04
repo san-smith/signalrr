@@ -20,6 +20,8 @@ pub use message::{
 pub use messagepack::MessagePackProtocol;
 #[cfg(feature = "messagepack-brotli")]
 pub use messagepack::brotli::{BrotliDecoder, DefaultBrotliDecoder, MessagePackBrotliProtocol};
+#[cfg(feature = "messagepack-zstd")]
+pub use messagepack::zstd::{DefaultZstdDecoder, MessagePackZstdProtocol, ZstdDecoder};
 pub use protocol::{HubProtocol, HubProtocolInput, ProtocolError};
 
 /// Hub protocol used when none is configured: MessagePack with the `messagepack` feature,
