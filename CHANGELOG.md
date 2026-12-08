@@ -4,6 +4,15 @@ All notable changes to this crate. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- A failed WebSocket connect and a WebSocket read error log at `warn`, not `error`: both
+  reach the caller as an error or a closed connection, and its reconnect policy decides
+  whether that is a failure. Forwarded to an error tracker, every dropped connection
+  became an incident.
+
 ## [0.1.0-alpha.3] - 2026-12-04
 
 ### Added

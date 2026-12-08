@@ -9,7 +9,7 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Message, client::IntoClientRequest},
 };
-use tracing::{debug, error, info, trace};
+use tracing::{debug, info, trace, warn};
 
 use crate::error::Error;
 use crate::transport::send_queue::TransportSendQueue;
@@ -75,7 +75,7 @@ impl WebSocketTransport {
             .into_client_request()
             .map_err(|error| Error::WebSocket(Box::new(error)))?;
         let (ws_stream, _) = connect_async(request).await.map_err(|error| {
-            error!(?error, "websocket connection failed");
+            warn!(?error, "websocket connection failed");
             Error::WebSocket(Box::new(error))
         })?;
         info!(url = %logged_url, "websocket connected");
@@ -316,7 +316,7 @@ async fn read_loop(
                 break;
             }
             Err(error) => {
-                error!(?error, "websocket read error");
+                warn!(?error, "websocket read error");
                 let _ = incoming_tx.send(TransportMessage::Closed(Some(error.to_string())));
                 break;
             }
